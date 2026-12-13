@@ -30,15 +30,56 @@
     user-select: none;
   }
   main { max-width: 480px; margin: 0 auto; }
-  h1 { font-size: 22px; margin: 4px 4px 14px; }
+  .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: 4px 4px 14px;
+  }
+  h1 { font-size: 22px; margin: 0; }
+  .link {
+    background: none;
+    border: none;
+    color: var(--accent);
+    font-size: 16px;
+    font-weight: 600;
+    padding: 6px 0;
+  }
+  .hidden { display: none !important; }
 
-  .ej {
+  .card {
     background: var(--card);
     border-radius: 14px;
     padding: 12px;
     margin-bottom: 10px;
     box-shadow: 0 1px 3px rgba(0,0,0,.06);
   }
+
+  /* ---------- Configuración ---------- */
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 2px;
+  }
+  .row + .row { border-top: 1px solid var(--line); }
+  .row .lbl { font-size: 17px; font-weight: 600; }
+  .stepper { display: flex; align-items: center; gap: 10px; }
+  .stepper button {
+    width: 44px; height: 44px;
+    font-size: 24px;
+    font-weight: 600;
+    border: 2px solid var(--line);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--accent);
+    padding: 0;
+  }
+  .stepper button:disabled { opacity: .3; }
+  .stepper .val { font-size: 20px; font-weight: 700; min-width: 30px; text-align: center; }
+  .section-title { font-size: 14px; color: var(--muted); margin: 18px 6px 8px; }
+
+  /* ---------- Corrección ---------- */
   .ej-head {
     display: flex;
     justify-content: space-between;
@@ -65,15 +106,12 @@
     color: var(--text);
     padding: 0;
   }
-  .btns button.sel {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
-  }
+  .btns button.sel { background: var(--accent); border-color: var(--accent); color: #fff; }
   .btns button.half { color: var(--half); border-color: #fcd9a5; }
   .btns button.half.sel { background: var(--half); border-color: var(--half); color: #fff; }
   .btns button:disabled { opacity: .3; }
 
+  /* ---------- Barra inferior ---------- */
   .bar {
     position: fixed;
     left: 0; right: 0; bottom: 0;
@@ -95,7 +133,7 @@
   .res .value { font-size: 28px; font-weight: 700; }
   #nota.aprobado { color: var(--ok); }
   #nota.suspenso { color: var(--error); }
-  #limpiar {
+  .main-btn {
     font-size: 16px;
     font-weight: 600;
     padding: 14px 18px;
@@ -108,99 +146,201 @@
 </style>
 </head>
 <body>
-<main>
-  <h1>Corrección de examen</h1>
+
+<!-- ===== Pantalla 1: configuración ===== -->
+<main id="setup">
+  <div class="top"><h1>Nuevo examen</h1></div>
+
+  <div class="card">
+    <div class="row">
+      <div class="lbl">Nº de ejercicios</div>
+      <div class="stepper">
+        <button id="numMenos">−</button>
+        <div class="val" id="numVal">0</div>
+        <button id="numMas">+</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">Puntuación máxima de cada ejercicio</div>
+  <div class="card" id="maxList"></div>
+</main>
+
+<!-- ===== Pantalla 2: corrección ===== -->
+<main id="corregir" class="hidden">
+  <div class="top">
+    <h1>Corrección</h1>
+    <button class="link" id="editar">Editar examen</button>
+  </div>
   <div id="lista"></div>
 </main>
 
+<!-- Barra inferior -->
 <div class="bar">
-  <div class="bar-inner">
+  <div class="bar-inner" id="barSetup">
+    <div class="res">
+      <div class="label">Total del examen</div>
+      <div class="value" id="totalSetup">0 pts</div>
+    </div>
+    <button class="main-btn" id="empezar">Empezar</button>
+  </div>
+  <div class="bar-inner hidden" id="barCorregir">
     <div class="res">
       <div class="label">Total</div>
-      <div class="value" id="total">0 / 36</div>
+      <div class="value" id="total">0</div>
     </div>
     <div class="res">
       <div class="label">Nota</div>
       <div class="value" id="nota">0,00</div>
     </div>
-    <button id="limpiar">Limpiar</button>
+    <button class="main-btn" id="limpiar">Limpiar</button>
   </div>
 </div>
 
 <script>
-  // Puntuación máxima de cada ejercicio, en orden
-  const MAXIMOS = [6, 6, 4, 4, 5, 6, 5];
-  const TOTAL_MAX = MAXIMOS.reduce((a, b) => a + b, 0);
+  const MAX_EJ = 20;      // máximo nº de ejercicios
+  const MAX_PTS = 20;     // máxima puntuación por ejercicio
+  const DEFECTO = 5;      // puntuación por defecto de un ejercicio nuevo
+  const KEY = 'notas_config';
 
-  // Estado: puntos enteros elegidos y si tiene medio punto
-  const estado = MAXIMOS.map(() => ({ ent: 0, half: false }));
+  // Última configuración usada (si existe)
+  let maximos = [6, 6, 4, 4, 5, 6, 5];
+  try {
+    const g = JSON.parse(localStorage.getItem(KEY));
+    if (Array.isArray(g) && g.length) maximos = g;
+  } catch (e) {}
 
-  const lista = document.getElementById('lista');
-  const totalEl = document.getElementById('total');
-  const notaEl = document.getElementById('nota');
+  let estado = [];
 
+  const $ = id => document.getElementById(id);
   const fmtPts = n => n.toLocaleString('es-ES', { maximumFractionDigits: 1 });
   const fmtNota = n => n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const totalMax = () => maximos.reduce((a, b) => a + b, 0);
 
-  MAXIMOS.forEach((max, i) => {
-    const div = document.createElement('div');
-    div.className = 'ej';
-    let btns = '';
-    for (let p = 1; p <= max; p++) btns += `<button data-p="${p}">${p}</button>`;
-    btns += `<button class="half" data-half="1">+½</button>`;
-    div.innerHTML = `
-      <div class="ej-head">
-        <div class="ej-title">Ejercicio ${i + 1} <span>· ${max} pts</span></div>
-        <div class="ej-pts" id="pts${i}">0</div>
-      </div>
-      <div class="btns">${btns}</div>`;
+  /* ---------- Configuración ---------- */
+  function pintarSetup() {
+    $('numVal').textContent = maximos.length;
+    $('numMenos').disabled = maximos.length <= 1;
+    $('numMas').disabled = maximos.length >= MAX_EJ;
 
-    div.querySelectorAll('button').forEach(b => {
-      b.addEventListener('click', () => {
-        const s = estado[i];
-        if (b.dataset.half) {
-          s.half = !s.half;
-        } else {
-          const p = Number(b.dataset.p);
-          s.ent = (s.ent === p) ? 0 : p;   // volver a pulsar = quitar
-          if (s.ent === max) s.half = false;
-        }
-        pintar(i, div);
-        calcular();
+    const list = $('maxList');
+    list.innerHTML = '';
+    maximos.forEach((m, i) => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = `
+        <div class="lbl">Ejercicio ${i + 1}</div>
+        <div class="stepper">
+          <button data-d="-1" ${m <= 1 ? 'disabled' : ''}>−</button>
+          <div class="val">${m}</div>
+          <button data-d="1" ${m >= MAX_PTS ? 'disabled' : ''}>+</button>
+        </div>`;
+      row.querySelectorAll('button').forEach(b => {
+        b.addEventListener('click', () => {
+          maximos[i] = Math.min(MAX_PTS, Math.max(1, maximos[i] + Number(b.dataset.d)));
+          pintarSetup();
+        });
       });
+      list.appendChild(row);
     });
+    $('totalSetup').textContent = `${totalMax()} pts`;
+  }
 
-    lista.appendChild(div);
+  $('numMenos').addEventListener('click', () => {
+    if (maximos.length > 1) { maximos.pop(); pintarSetup(); }
+  });
+  $('numMas').addEventListener('click', () => {
+    if (maximos.length < MAX_EJ) { maximos.push(DEFECTO); pintarSetup(); }
   });
 
-  function pintar(i, div) {
+  $('empezar').addEventListener('click', () => {
+    try { localStorage.setItem(KEY, JSON.stringify(maximos)); } catch (e) {}
+    construirCorreccion();
+    mostrar('corregir');
+  });
+
+  $('editar').addEventListener('click', () => {
+    pintarSetup();
+    mostrar('setup');
+  });
+
+  function mostrar(pantalla) {
+    const c = pantalla === 'corregir';
+    $('setup').classList.toggle('hidden', c);
+    $('barSetup').classList.toggle('hidden', c);
+    $('corregir').classList.toggle('hidden', !c);
+    $('barCorregir').classList.toggle('hidden', !c);
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- Corrección ---------- */
+  function construirCorreccion() {
+    estado = maximos.map(() => ({ ent: 0, half: false }));
+    const lista = $('lista');
+    lista.innerHTML = '';
+
+    maximos.forEach((max, i) => {
+      const div = document.createElement('div');
+      div.className = 'card ej';
+      let btns = '';
+      for (let p = 1; p <= max; p++) btns += `<button data-p="${p}">${p}</button>`;
+      btns += `<button class="half" data-half="1">+½</button>`;
+      div.innerHTML = `
+        <div class="ej-head">
+          <div class="ej-title">Ejercicio ${i + 1} <span>· ${max} pts</span></div>
+          <div class="ej-pts">0</div>
+        </div>
+        <div class="btns">${btns}</div>`;
+
+      div.querySelectorAll('button').forEach(b => {
+        b.addEventListener('click', () => {
+          const s = estado[i];
+          if (b.dataset.half) {
+            s.half = !s.half;
+          } else {
+            const p = Number(b.dataset.p);
+            s.ent = (s.ent === p) ? 0 : p;   // volver a pulsar = quitar
+            if (s.ent === max) s.half = false;
+          }
+          pintarEj(i, div);
+          calcular();
+        });
+      });
+
+      lista.appendChild(div);
+      pintarEj(i, div);
+    });
+    calcular();
+  }
+
+  function pintarEj(i, div) {
     const s = estado[i];
-    const max = MAXIMOS[i];
+    const max = maximos[i];
     div.querySelectorAll('button[data-p]').forEach(b => {
       b.classList.toggle('sel', Number(b.dataset.p) === s.ent);
     });
     const h = div.querySelector('.half');
     h.classList.toggle('sel', s.half);
     h.disabled = s.ent === max;
-    document.getElementById('pts' + i).textContent = fmtPts(s.ent + (s.half ? 0.5 : 0));
+    div.querySelector('.ej-pts').textContent = fmtPts(s.ent + (s.half ? 0.5 : 0));
   }
 
   function calcular() {
     const suma = estado.reduce((acc, s) => acc + s.ent + (s.half ? 0.5 : 0), 0);
-    const nota = suma / TOTAL_MAX * 10;
-    totalEl.textContent = `${fmtPts(suma)} / ${TOTAL_MAX}`;
-    notaEl.textContent = fmtNota(nota);
-    notaEl.className = suma === 0 ? '' : (nota >= 5 ? 'aprobado' : 'suspenso');
+    const nota = suma / totalMax() * 10;
+    $('total').textContent = `${fmtPts(suma)} / ${totalMax()}`;
+    $('nota').textContent = fmtNota(nota);
+    $('nota').className = suma === 0 ? '' : (nota >= 5 ? 'aprobado' : 'suspenso');
   }
 
-  document.getElementById('limpiar').addEventListener('click', () => {
+  $('limpiar').addEventListener('click', () => {
     estado.forEach(s => { s.ent = 0; s.half = false; });
-    document.querySelectorAll('.ej').forEach((div, i) => pintar(i, div));
+    document.querySelectorAll('.ej').forEach((div, i) => pintarEj(i, div));
     calcular();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 
-  calcular();
+  pintarSetup();
 </script>
 </body>
 </html>
